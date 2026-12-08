@@ -17,6 +17,10 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -31,6 +35,7 @@ import android.view.WindowManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -52,6 +57,8 @@ class MainActivity : Activity() {
     private var mapShown = true
     private var ready = false
     private var gap = 0
+    private var mapOffline = false
+    private val MAPS = "https://www.google.com/maps/"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,6 +90,11 @@ class MainActivity : Activity() {
 
         askLocation()
         ui.post(poll)
+        ui.postDelayed(mapRetry, 10000)
+        try {
+            (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).registerNetworkCallback(
+                NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), netCb)
+        } catch (e: Exception) { }
     }
 
     /** أفقي: الخريطة يسار والداشبورد يمين. عمودي: الخريطة فوق */
@@ -142,8 +154,29 @@ class MainActivity : Activity() {
                 }
                 return true
             }
+
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                if (request?.isForMainFrame == true) {
+                    mapOffline = true
+                    view?.loadUrl("file:///android_asset/offline.html")
+                }
+            }
         }
-        map.loadUrl("https://www.google.com/maps/")
+        map.loadUrl(MAPS)
+    }
+
+    /** لما يرجع الإنترنت ترجع الخريطة لحالها */
+    private val netCb = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            ui.postDelayed({ if (mapOffline) { mapOffline = false; map.loadUrl(MAPS) } }, 1500)
+        }
+    }
+
+    private val mapRetry = object : Runnable {
+        override fun run() {
+            if (mapOffline) { mapOffline = false; map.loadUrl(MAPS) }
+            ui.postDelayed(this, 15000)
+        }
     }
 
     private fun openNavigation() {
@@ -373,6 +406,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         ui.removeCallbacks(poll)
+        ui.removeCallbacks(mapRetry)
+        try { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(netCb) } catch (e: Exception) { }
         try { lm?.removeUpdates(gpsListener) } catch (e: Exception) { }
         map.destroy()
         dash.destroy()
